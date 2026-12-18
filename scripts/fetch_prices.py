@@ -26,6 +26,8 @@ import sys
 import xml.etree.ElementTree as ET
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 PORTAL = "https://url.publishedprices.co.il"
 OUT = os.environ.get("PRICES_OUT") or os.path.join(
@@ -45,6 +47,13 @@ UNKNOWN_UNITS = {"", "לא ידוע", "unknown"}
 def login(username):
     s = requests.Session()
     s.headers["User-Agent"] = "market-run-prices/1.0"
+    # The runner sometimes can't resolve or reach the portal for a moment
+    # (NameResolutionError on /login). Retry connection errors and busy
+    # replies up to 4 times: right away, then after 10s, 20s and 40s.
+    retry = Retry(total=4, connect=4, read=2, status=4, backoff_factor=5,
+                  status_forcelist=(429, 500, 502, 503, 504),
+                  allowed_methods=None, raise_on_status=False)
+    s.mount("https://", HTTPAdapter(max_retries=retry))
     page = s.get(PORTAL + "/login", timeout=60).text
     token = re.search(r'name="csrftoken" content="([^"]+)"', page).group(1)
     r = s.post(PORTAL + "/login/user", timeout=60, data={
