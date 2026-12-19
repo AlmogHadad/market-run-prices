@@ -81,13 +81,19 @@ def list_files(s, token):
     r = s.post(PORTAL + "/file/json/dir", data=data, timeout=120,
                headers={"X-Requested-With": "XMLHttpRequest"})
     r.raise_for_status()
-    return [row["fname"] for row in r.json().get("aaData", [])]
+    names = [row["fname"] for row in r.json().get("aaData", [])]
+    # Since 19 Dec 2026 some chains' files on the portal end in ".locked"
+    # and hold unreadable data instead of XML. Treat them as missing, so the
+    # branch keeps its last good prices instead of failing the whole chain.
+    return [n for n in names if not n.lower().endswith(".locked")]
 
 
 def download(s, name):
     r = s.get(PORTAL + "/file/d/" + name, timeout=300)
     r.raise_for_status()
     raw = r.content
+    if raw[:8] == b"RNSMWARE":
+        raise RuntimeError("unreadable (locked) file on the portal: " + name)
     if raw[:2] == b"\x1f\x8b":
         raw = gzip.decompress(raw)
     return raw
@@ -325,10 +331,11 @@ def main():
                                            stamp.group(1)[6:], stamp.group(2)[:2],
                                            stamp.group(2)[2:]) if stamp else ""
                 path = "%s-%s.json" % (cid, store)
-                head = {"chain": cid, "store": store, "name": names.get(store, store),
+                name = names.get(store) or kept.get(store, {}).get("name") or store
+                head = {"chain": cid, "store": store, "name": name,
                         "priced": when}
                 write_branch(os.path.join(OUT, path), head, items, [list(d) for d in table])
-                branches.append({"store": store, "name": names.get(store, store),
+                branches.append({"store": store, "name": name,
                                  "file": path, "items": len(items), "priced": when})
                 print("%-10s %s %-24s %6d items %5d on sale  %s" % (
                     cid, store, names.get(store, ""), len(items), ndeals, fname))
