@@ -123,7 +123,12 @@ def store_names(s, files):
     stores = sorted(f for f in files if f.lower().startswith("stores"))
     if not stores:
         return {}
-    root = parse_xml(download(s, stores[-1]))
+    try:
+        root = parse_xml(download(s, stores[-1]))
+    except (ET.ParseError, RuntimeError) as e:
+        # An empty or broken Stores file only costs the branch names.
+        print("  store names skipped (%s): %s" % (stores[-1], e), file=sys.stderr)
+        return {}
     return {text(st, "storeid").zfill(3): text(st, "storename") for st in root.iter("store")}
 
 
@@ -289,6 +294,19 @@ def main():
             kept = {b["store"]: b for b in old.get(cid, {}).get("branches", [])}
             for store in wanted:
                 fname = latest_full(files, store)
+                items = None
+                if fname:
+                    # A file can be empty or broken on the portal (seen on
+                    # 27 Dec: "no element found"). Treat it like a day with
+                    # no full list instead of failing the whole chain.
+                    try:
+                        items = items_of(parse_xml(download(s, fname)))
+                        if len(items) < 500:
+                            raise RuntimeError("only %d items" % len(items))
+                    except (ET.ParseError, RuntimeError) as e:
+                        print("%-10s %s unreadable %s: %s" % (cid, store, fname, e),
+                              file=sys.stderr)
+                        fname = None
                 if not fname:
                     # The portal lists only today's files, and a branch
                     # sometimes posts no full list on a given day (often on
@@ -301,14 +319,11 @@ def main():
                         continue
                     branches.append(prev)
                     age = days_old(prev.get("priced", ""))
-                    print("%-10s %s kept the file from %s (no full list today)" % (
+                    print("%-10s %s kept the file from %s (no readable full list today)" % (
                         cid, store, prev.get("priced") or "?"), file=sys.stderr)
                     if age is None or age > STALE_DAYS:
                         stale.append("%s %s" % (cid, store))
                     continue
-                items = items_of(parse_xml(download(s, fname)))
-                if len(items) < 500:
-                    raise RuntimeError("only %d items in %s" % (len(items), fname))
                 # Deals are a bonus: a missing or broken file leaves them out.
                 ndeals, table = 0, []
                 pname = latest_promo(files, store)
